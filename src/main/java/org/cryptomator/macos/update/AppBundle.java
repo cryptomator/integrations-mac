@@ -1,0 +1,74 @@
+package org.cryptomator.macos.update;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * Locates and replaces the Cryptomator.app bundle that hosts the running application.
+ */
+final class AppBundle {
+
+	private static final String BUNDLE_NAME = "Cryptomator.app";
+
+	private AppBundle() {
+	}
+
+	/**
+	 * Determines the app bundle the current process has been started from.
+	 *
+	 * @return The path of the app bundle or an empty optional, if the application is not running from within an app bundle.
+	 */
+	static Optional<Path> current() {
+		return ProcessHandle.current().info().command().flatMap(AppBundle::locate);
+	}
+
+	/**
+	 * Determines the app bundle containing the given executable.
+	 *
+	 * @param executablePath The path of an executable, e.g. {@code /Applications/Cryptomator.app/Contents/MacOS/Cryptomator}
+	 * @return The path of the app bundle or an empty optional, if the executable is not located within an app bundle.
+	 */
+	static Optional<Path> locate(String executablePath) {
+		int idx = executablePath.indexOf("/" + BUNDLE_NAME + "/");
+		if (idx == -1) {
+			return Optional.empty();
+		}
+		return Optional.of(Path.of(executablePath.substring(0, idx), BUNDLE_NAME));
+	}
+
+	/**
+	 * Schedules the given commands to run as soon as the current process has exited. Afterwards, the app bundle gets opened again.
+	 * <p>
+	 * The commands run detached from this process in {@code workDir}, their output is written to {@code install.log} within this directory.
+	 *
+	 * @param workDir A directory to store the install script and its log in, which also serves as working directory of the commands.
+	 * @param installPath The path of the app bundle to open once the commands completed. Also available to the commands as {@code CRYPTOMATOR_INSTALL_PATH}.
+	 * @param installCommands zsh commands replacing the app bundle at {@code installPath}.
+	 * @param env Additional environment variables available to the commands.
+	 * @throws IOException If the install script could not be written or started.
+	 */
+	static void replaceAfterExit(Path workDir, Path installPath, String installCommands, Map<String, String> env) throws IOException {
+		String script = """
+				while kill -0 ${CRYPTOMATOR_PID} 2> /dev/null; do sleep 0.2; done;
+				""" //
+				+ installCommands //
+				+ """
+				open "${CRYPTOMATOR_INSTALL_PATH}";
+				""";
+		Files.writeString(workDir.resolve("install.sh"), script, StandardCharsets.US_ASCII, StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW);
+		var command = List.of("/bin/zsh", "-c", "/usr/bin/nohup zsh install.sh >install.log 2>&1 &");
+		var processBuilder = new ProcessBuilder(command);
+		processBuilder.directory(workDir.toFile());
+		processBuilder.environment().putAll(env);
+		processBuilder.environment().put("CRYPTOMATOR_PID", String.valueOf(ProcessHandle.current().pid()));
+		processBuilder.environment().put("CRYPTOMATOR_INSTALL_PATH", installPath.toString());
+		processBuilder.start();
+	}
+
+}
