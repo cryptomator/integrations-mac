@@ -1,6 +1,7 @@
 package org.cryptomator.macos.keychain;
 
 import org.cryptomator.integrations.keychain.KeychainAccessException;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -49,6 +50,12 @@ public class MacKeychainTest {
 		@BeforeEach
 		public void setup() throws KeychainAccessException {
 			keychain.storePassword("service", "account", storedPw, false);
+		}
+
+		@AfterEach
+		public void tearDown() throws KeychainAccessException {
+			// don't leave the test entry behind in the user's keychain
+			keychain.deletePassword("service", "account");
 		}
 
 		@Test
