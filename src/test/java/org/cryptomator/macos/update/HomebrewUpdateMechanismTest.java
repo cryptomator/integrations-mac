@@ -28,6 +28,7 @@ public class HomebrewUpdateMechanismTest {
 		@CsvSource({ //
 				"/Applications/Cryptomator.app/Contents/MacOS/Cryptomator, /Applications/Cryptomator.app", //
 				"/Users/me/Apps/Cryptomator.app/Contents/MacOS/Cryptomator, /Users/me/Apps/Cryptomator.app", //
+				"/Cryptomator.app/Contents/MacOS/Cryptomator, /Cryptomator.app", //
 		})
 		public void testWithinBundle(String executablePath, Path expected) {
 			var result = AppBundle.locate(executablePath);
@@ -132,18 +133,19 @@ public class HomebrewUpdateMechanismTest {
 	public class CheckForUpdate {
 
 		// a mechanism, whose `brew outdated` invocation yields the given result
-		private HomebrewUpdateMechanism mechanismWithBrewOutput(String stdout) {
+		private HomebrewUpdateMechanism mechanismWithBrewResult(int exitCode, String stdout) {
 			return new HomebrewUpdateMechanism(List.of(), null) {
 				@Override
-				String runBrew(Duration timeout, List<String> args) {
+				BrewResult runBrew(Duration timeout, List<String> args) {
 					Assertions.assertEquals(List.of("outdated", "--cask", "--greedy", "--json=v2", "cryptomator"), args);
-					return stdout;
+					return new BrewResult(exitCode, stdout, "");
 				}
 			};
 		}
 
-		private String outdated(String currentVersion, boolean pinned) {
-			return """
+		// brew exits with status 1, if the cask is outdated
+		private HomebrewUpdateMechanism mechanismWithOutdatedCask(String currentVersion, boolean pinned) {
+			return mechanismWithBrewResult(1, """
 					{
 					  "formulae": [],
 					  "casks": [
@@ -156,13 +158,13 @@ public class HomebrewUpdateMechanismTest {
 					    }
 					  ]
 					}
-					""".formatted(currentVersion, pinned);
+					""".formatted(currentVersion, pinned));
 		}
 
 		@Test
 		@DisplayName("update available, if cask is outdated")
 		public void testOutdated() throws UpdateFailedException {
-			var inTest = mechanismWithBrewOutput(outdated("1.19.7", false));
+			var inTest = mechanismWithOutdatedCask("1.19.7", false);
 
 			var result = inTest.checkForUpdate("1.19.6", null);
 
@@ -174,7 +176,7 @@ public class HomebrewUpdateMechanismTest {
 		@Test
 		@DisplayName("no update, if cask is up-to-date")
 		public void testUpToDate() throws UpdateFailedException {
-			var inTest = mechanismWithBrewOutput("""
+			var inTest = mechanismWithBrewResult(0, """
 					{
 					  "formulae": [],
 					  "casks": []
@@ -189,7 +191,7 @@ public class HomebrewUpdateMechanismTest {
 		@Test
 		@DisplayName("no update, if cask is pinned")
 		public void testPinned() throws UpdateFailedException {
-			var inTest = mechanismWithBrewOutput(outdated("1.19.7", true));
+			var inTest = mechanismWithOutdatedCask("1.19.7", true);
 
 			var result = inTest.checkForUpdate("1.19.6", null);
 
@@ -199,7 +201,7 @@ public class HomebrewUpdateMechanismTest {
 		@Test
 		@DisplayName("no update, if cask is outdated but app is not")
 		public void testAppAlreadyUpdated() throws UpdateFailedException {
-			var inTest = mechanismWithBrewOutput(outdated("1.19.7", false));
+			var inTest = mechanismWithOutdatedCask("1.19.7", false);
 
 			var result = inTest.checkForUpdate("1.19.7", null);
 
@@ -209,14 +211,22 @@ public class HomebrewUpdateMechanismTest {
 		@Test
 		@DisplayName("fails, if brew output is not JSON")
 		public void testMalformedOutput() {
-			var inTest = mechanismWithBrewOutput("Error: something went wrong");
+			var inTest = mechanismWithBrewResult(0, "Error: something went wrong");
 
 			Assertions.assertThrows(UpdateFailedException.class, () -> inTest.checkForUpdate("1.19.6", null));
 		}
 
 		@Test
-		@DisplayName("fails, if brew fails")
-		public void testBrewFails() {
+		@DisplayName("fails, if brew exits with an error instead of a result")
+		public void testBrewError() {
+			var inTest = mechanismWithBrewResult(1, "");
+
+			Assertions.assertThrows(UpdateFailedException.class, () -> inTest.checkForUpdate("1.19.6", null));
+		}
+
+		@Test
+		@DisplayName("fails, if brew can not be run")
+		public void testBrewUnavailable() {
 			var inTest = new HomebrewUpdateMechanism(List.of(), null); // no brew available
 
 			Assertions.assertThrows(UpdateFailedException.class, () -> inTest.checkForUpdate("1.19.6", null));

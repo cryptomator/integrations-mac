@@ -85,7 +85,7 @@ public class HomebrewUpdateMechanism implements UpdateMechanism<HomebrewUpdateIn
 				}
 			}
 			return false;
-		} catch (IOException e) {
+		} catch (IOException _) {
 			return false; // most likely the cask is not installed
 		}
 	}
@@ -103,8 +103,13 @@ public class HomebrewUpdateMechanism implements UpdateMechanism<HomebrewUpdateIn
 	@Override
 	public HomebrewUpdateInfo checkForUpdate(String currentVersion, HttpClient httpClient) throws UpdateFailedException {
 		try {
-			var json = runBrew(CHECK_TIMEOUT, List.of("outdated", "--cask", "--greedy", "--json=v2", CASK));
-			var response = MAPPER.readValue(json, OutdatedResponse.class);
+			var args = List.of("outdated", "--cask", "--greedy", "--json=v2", CASK);
+			var result = runBrew(CHECK_TIMEOUT, args);
+			// brew exits with status 1 if the named cask is outdated, but also on errors. The latter don't print any JSON:
+			if (result.exitCode() > 1 || (result.exitCode() == 1 && result.stdout().isBlank())) {
+				throw failed(args, result);
+			}
+			var response = MAPPER.readValue(result.stdout(), OutdatedResponse.class);
 			return response.casks().stream() //
 					.filter(cask -> CASK.equals(cask.name()) && !cask.pinned()) // a pinned cask won't be upgraded by Homebrew
 					.map(OutdatedCask::currentVersion) //
@@ -116,7 +121,7 @@ public class HomebrewUpdateMechanism implements UpdateMechanism<HomebrewUpdateIn
 					.orElse(null);
 		} catch (IOException e) {
 			throw new UpdateFailedException("Check for updates via Homebrew failed.", e);
-		} catch (InterruptedException e) {
+		} catch (InterruptedException _) {
 			Thread.currentThread().interrupt();
 			LOG.debug("Update check interrupted.");
 			return null;
@@ -145,7 +150,11 @@ public class HomebrewUpdateMechanism implements UpdateMechanism<HomebrewUpdateIn
 
 	private UpdateStep fetch() throws IOException, InterruptedException {
 		// download and verify the checksum while the app is still running, so that failures can be reported
-		runBrew(FETCH_TIMEOUT, List.of("fetch", "--cask", CASK));
+		var args = List.of("fetch", "--cask", CASK);
+		var result = runBrew(FETCH_TIMEOUT, args);
+		if (result.exitCode() != 0) {
+			throw failed(args, result);
+		}
 		return UpdateStep.of(Localization.get().getString("org.cryptomator.macos.update.brew.restarting"), this::restart);
 	}
 
@@ -163,17 +172,25 @@ public class HomebrewUpdateMechanism implements UpdateMechanism<HomebrewUpdateIn
 		return UpdateStep.EXIT;
 	}
 
+	// the outcome of a completed brew command
+	record BrewResult(int exitCode, String stdout, String stderr) {}
+
+	private static IOException failed(List<String> args, BrewResult result) {
+		LOG.error("brew {} failed, exit code: {}, output: {}", args.getFirst(), result.exitCode(), result.stderr());
+		return new IOException("brew " + args.getFirst() + " failed, exit code: " + result.exitCode());
+	}
+
 	/**
 	 * Runs {@code brew} and waits for it to complete.
 	 *
 	 * @param timeout The maximum time to wait for the command to complete.
 	 * @param args The arguments to pass to {@code brew}.
-	 * @return The standard output of the command.
-	 * @throws IOException If the command could not be started, timed out or returned a non-zero exit code.
+	 * @return The exit code and output of the command. It is up to the caller to interpret a non-zero exit code.
+	 * @throws IOException If the command could not be started or timed out.
 	 * @throws InterruptedException If interrupted while waiting for the command to complete. The command is terminated in this case.
 	 */
 	// visible for testing
-	String runBrew(Duration timeout, List<String> args) throws IOException, InterruptedException {
+	BrewResult runBrew(Duration timeout, List<String> args) throws IOException, InterruptedException {
 		if (brew == null) {
 			throw new IOException("Cryptomator has not been installed via Homebrew.");
 		}
@@ -190,11 +207,8 @@ public class HomebrewUpdateMechanism implements UpdateMechanism<HomebrewUpdateIn
 				p.getOutputStream().close(); // nothing to enter, make prompts fail instead of blocking
 				if (!p.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS)) {
 					throw new IOException("brew " + args.getFirst() + " timed out.");
-				} else if (p.exitValue() != 0) {
-					LOG.error("brew {} failed, exit code: {}, output: {}", args.getFirst(), p.exitValue(), Files.readString(stderr));
-					throw new IOException("brew " + args.getFirst() + " failed, exit code: " + p.exitValue());
 				}
-				return Files.readString(stdout);
+				return new BrewResult(p.exitValue(), Files.readString(stdout), Files.readString(stderr));
 			} finally {
 				if (p.isAlive()) { // timed out or interrupted
 					p.descendants().forEach(ProcessHandle::destroy);

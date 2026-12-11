@@ -35,11 +35,12 @@ final class AppBundle {
 	 * @return The path of the app bundle or an empty optional, if the executable is not located within an app bundle.
 	 */
 	static Optional<Path> locate(String executablePath) {
-		int idx = executablePath.indexOf("/" + BUNDLE_NAME + "/");
+		String bundleDir = "/" + BUNDLE_NAME;
+		int idx = executablePath.indexOf(bundleDir + "/");
 		if (idx == -1) {
 			return Optional.empty();
 		}
-		return Optional.of(Path.of(executablePath.substring(0, idx), BUNDLE_NAME));
+		return Optional.of(Path.of(executablePath.substring(0, idx + bundleDir.length())));
 	}
 
 	/**
