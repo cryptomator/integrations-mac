@@ -1,6 +1,7 @@
 package org.cryptomator.macos.update;
 
 import org.cryptomator.integrations.update.UpdateFailedException;
+import org.cryptomator.integrations.update.UpdateStep;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -12,6 +13,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -222,6 +224,96 @@ public class HomebrewUpdateMechanismTest {
 			var inTest = new HomebrewUpdateMechanism(List.of(), APP_BUNDLE); // no brew available
 
 			Assertions.assertThrows(UpdateFailedException.class, () -> inTest.checkForUpdate("1.19.6", null));
+		}
+
+	}
+
+	@Nested
+	@DisplayName("firstStep(...)")
+	public class FirstStep {
+
+		@TempDir
+		Path cacheDir;
+
+		private Path cachedFile;
+		private UpdateStep step;
+		private volatile double progressDuringFetch = Double.NaN;
+
+		@BeforeEach
+		public void setup() {
+			cachedFile = cacheDir.resolve("0123abcd--Cryptomator-1.19.7-arm64.dmg");
+		}
+
+		// runs the first step of a mechanism, whose `brew fetch` downloads 25 of 100 bytes before exiting with the given code
+		private void runFirstStep(int infoExitCode, int fetchExitCode) throws InterruptedException {
+			var inTest = new HomebrewUpdateMechanism(List.of(), APP_BUNDLE) {
+				@Override
+				BrewResult runBrew(Duration timeout, List<String> args) throws IOException {
+					return switch (args.getFirst()) {
+						case "info" -> new BrewResult(infoExitCode, """
+								{"formulae": [], "casks": [{"token": "cryptomator", "url": "https://example.com/Cryptomator-1.19.7-arm64.dmg"}]}
+								""", "");
+						case "--cache" -> new BrewResult(0, cachedFile + "\n", "");
+						case "fetch" -> {
+							Files.write(Path.of(cachedFile + ".incomplete"), new byte[25]);
+							progressDuringFetch = step.preparationProgress();
+							yield new BrewResult(fetchExitCode, "", "");
+						}
+						default -> throw new IOException("unexpected brew command: " + args);
+					};
+				}
+
+				@Override
+				long contentLength(URI uri) {
+					return 100;
+				}
+			};
+			step = inTest.firstStep(new HomebrewUpdateInfo("1.19.7", inTest));
+			step.start();
+			step.await();
+		}
+
+		@Test
+		@DisplayName("reports progress of the download")
+		public void testProgress() throws InterruptedException, IOException {
+			runFirstStep(0, 0);
+
+			Assertions.assertEquals(0.25, progressDuringFetch);
+			Assertions.assertNotNull(step.nextStep());
+		}
+
+		@Test
+		@DisplayName("downloads with indeterminate progress, if the download can not be located")
+		public void testProgressUnknown() throws InterruptedException, IOException {
+			runFirstStep(1, 0);
+
+			Assertions.assertEquals(-1.0, progressDuringFetch);
+			Assertions.assertNotNull(step.nextStep());
+		}
+
+		@Test
+		@DisplayName("fails, if brew fails to download")
+		public void testFetchFails() throws InterruptedException {
+			runFirstStep(0, 1);
+
+			Assertions.assertThrows(IOException.class, step::nextStep);
+		}
+
+		@Test
+		@DisplayName("progress is indeterminate before the download started")
+		public void testProgressNotStarted() {
+			var download = new HomebrewUpdateMechanism.Download(cachedFile, 100);
+
+			Assertions.assertEquals(-1.0, download.progress());
+		}
+
+		@Test
+		@DisplayName("progress is complete once the download finished")
+		public void testProgressCompleted() throws IOException {
+			Files.write(cachedFile, new byte[100]);
+			var download = new HomebrewUpdateMechanism.Download(cachedFile, 100);
+
+			Assertions.assertEquals(1.0, download.progress());
 		}
 
 	}

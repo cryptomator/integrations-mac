@@ -9,12 +9,16 @@ import org.cryptomator.integrations.common.OperatingSystem;
 import org.cryptomator.integrations.update.UpdateFailedException;
 import org.cryptomator.integrations.update.UpdateMechanism;
 import org.cryptomator.integrations.update.UpdateStep;
+import org.cryptomator.integrations.update.UpdateStepAdapter;
 import org.cryptomator.macos.common.Localization;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -39,6 +43,7 @@ public class HomebrewUpdateMechanism implements UpdateMechanism<HomebrewUpdateIn
 	private static final List<Path> HOMEBREW_PREFIXES = List.of(Path.of("/opt/homebrew"), Path.of("/usr/local")); // Apple Silicon, Intel
 	private static final Duration CHECK_TIMEOUT = Duration.ofSeconds(60);
 	private static final Duration FETCH_TIMEOUT = Duration.ofMinutes(30);
+	private static final Duration LOOKUP_TIMEOUT = Duration.ofSeconds(15);
 	private static final ObjectMapper MAPPER = new ObjectMapper();
 	private static final Map<String, String> BREW_ENV = Map.of( //
 			// don't update Homebrew itself, but still refresh the cask metadata from Homebrew's API:
@@ -142,17 +147,107 @@ public class HomebrewUpdateMechanism implements UpdateMechanism<HomebrewUpdateIn
 
 	@Override
 	public UpdateStep firstStep(HomebrewUpdateInfo updateInfo) {
-		return UpdateStep.of(Localization.get().getString("org.cryptomator.macos.update.brew.downloading"), this::fetch);
+		return new FetchStep();
 	}
 
-	private UpdateStep fetch() throws IOException, InterruptedException {
-		// download and verify the checksum while the app is still running, so that failures can be reported
-		var args = List.of("fetch", "--cask", CASK);
-		var result = runBrew(FETCH_TIMEOUT, args);
-		if (result.exitCode() != 0) {
-			throw failed(args, result);
+	// downloads the cask's artifact and verifies its checksum while the app is still running, so that failures can be reported
+	private class FetchStep extends UpdateStepAdapter {
+
+		private volatile Download download; // null, as long as the progress is unknown
+
+		@Override
+		public String description() {
+			return Localization.get().getString("org.cryptomator.macos.update.brew.downloading");
 		}
-		return UpdateStep.of(Localization.get().getString("org.cryptomator.macos.update.brew.restarting"), this::restart);
+
+		@Override
+		public double preparationProgress() {
+			var download = this.download;
+			return download == null ? -1.0 : download.progress();
+		}
+
+		@Override
+		public UpdateStep call() throws IOException, InterruptedException {
+			try {
+				download = locateDownload();
+			} catch (IOException | RuntimeException e) {
+				LOG.warn("Unable to determine download progress.", e); // brew doesn't report any progress itself, but the download doesn't depend on it
+			}
+			var args = List.of("fetch", "--cask", CASK);
+			var result = runBrew(FETCH_TIMEOUT, args);
+			if (result.exitCode() != 0) {
+				throw failed(args, result);
+			}
+			return UpdateStep.of(Localization.get().getString("org.cryptomator.macos.update.brew.restarting"), HomebrewUpdateMechanism.this::restart);
+		}
+	}
+
+	// the file Homebrew downloads the cask's artifact to and its expected size
+	record Download(Path cachedFile, long totalSize) {
+
+		// Mirrors Homebrew's own progress calculation, which isn't exposed by brew: Size of the partial or completed download in relation to its expected size.
+		// Yields -1.0 (indeterminate), if the download didn't start yet.
+		double progress() {
+			var partialFile = cachedFile.resolveSibling(cachedFile.getFileName() + ".incomplete");
+			long fetched;
+			try {
+				fetched = Files.size(Files.exists(partialFile) ? partialFile : cachedFile);
+			} catch (IOException _) {
+				return -1.0;
+			}
+			return Math.min(1.0, (double) fetched / totalSize);
+		}
+	}
+
+	private Download locateDownload() throws IOException, InterruptedException {
+		var infoArgs = List.of("info", "--cask", "--json=v2", CASK);
+		var info = runBrew(LOOKUP_TIMEOUT, infoArgs);
+		var cacheArgs = List.of("--cache", "--cask", CASK);
+		var cache = runBrew(LOOKUP_TIMEOUT, cacheArgs);
+		if (info.exitCode() != 0 || cache.exitCode() != 0 || cache.stdout().isBlank()) {
+			throw new IOException("Failed to look up download of cask " + CASK);
+		}
+		var url = MAPPER.readValue(info.stdout(), InfoResponse.class).casks().stream() //
+				.map(CaskInfo::url) //
+				.filter(Objects::nonNull) //
+				.findFirst() //
+				.orElseThrow(() -> new IOException("Unknown download URL of cask " + CASK));
+		long totalSize = contentLength(URI.create(url));
+		if (totalSize <= 0) {
+			throw new IOException("Unknown size of " + url);
+		}
+		return new Download(Path.of(cache.stdout().strip()), totalSize);
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	record InfoResponse(@JsonProperty("casks") List<CaskInfo> casks) {
+
+		InfoResponse {
+			casks = casks == null ? List.of() : casks;
+		}
+	}
+
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	record CaskInfo(@JsonProperty("url") String url) {}
+
+	/**
+	 * Determines the size of a download without downloading it.
+	 *
+	 * @param uri The URI of the file to download.
+	 * @return The size of the file in bytes.
+	 * @throws IOException If the size could not be determined.
+	 * @throws InterruptedException If interrupted while waiting for the response.
+	 */
+	// visible for testing
+	long contentLength(URI uri) throws IOException, InterruptedException {
+		try (var httpClient = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL).connectTimeout(LOOKUP_TIMEOUT).build()) {
+			var request = HttpRequest.newBuilder(uri).HEAD().timeout(LOOKUP_TIMEOUT).build();
+			var response = httpClient.send(request, HttpResponse.BodyHandlers.discarding());
+			if (response.statusCode() != 200) {
+				throw new IOException("Unexpected response status " + response.statusCode() + " for " + uri);
+			}
+			return response.headers().firstValueAsLong("Content-Length").orElseThrow(() -> new IOException("Unknown size of " + uri));
+		}
 	}
 
 	private UpdateStep restart() throws IOException {
