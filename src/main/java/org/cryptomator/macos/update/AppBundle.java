@@ -7,7 +7,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * Locates and replaces the Cryptomator.app bundle that hosts the running application.
@@ -15,32 +14,34 @@ import java.util.Optional;
 final class AppBundle {
 
 	private static final String BUNDLE_NAME = "Cryptomator.app";
+	private static final Path DEFAULT_LOCATION = Path.of("/Applications", BUNDLE_NAME);
 
 	private AppBundle() {
 	}
 
 	/**
-	 * Determines the app bundle the current process has been started from.
+	 * Determines the app bundle to update for the current process.
 	 *
-	 * @return The path of the app bundle or an empty optional, if the application is not running from within an app bundle.
+	 * @return The path of the app bundle the current process has been started from, or the default install location, if it is not running from within an app bundle.
 	 */
-	static Optional<Path> current() {
-		return ProcessHandle.current().info().command().flatMap(AppBundle::locate);
+	static Path current() {
+		return ProcessHandle.current().info().command().map(AppBundle::locate).orElse(DEFAULT_LOCATION);
 	}
 
 	/**
-	 * Determines the app bundle containing the given executable.
+	 * Determines the app bundle to update for the given executable.
 	 *
 	 * @param executablePath The path of an executable, e.g. {@code /Applications/Cryptomator.app/Contents/MacOS/Cryptomator}
-	 * @return The path of the app bundle or an empty optional, if the executable is not located within an app bundle.
+	 * @return The path of the app bundle containing the executable, or the default install location {@code /Applications/Cryptomator.app}, if the executable is not located within an app bundle.
 	 */
-	static Optional<Path> locate(String executablePath) {
+	static Path locate(String executablePath) {
 		String bundleDir = "/" + BUNDLE_NAME;
 		int idx = executablePath.indexOf(bundleDir + "/");
 		if (idx == -1) {
-			return Optional.empty();
+			return DEFAULT_LOCATION; // e.g. when started from an IDE
+		} else {
+			return Path.of(executablePath.substring(0, idx + bundleDir.length()));
 		}
-		return Optional.of(Path.of(executablePath.substring(0, idx + bundleDir.length())));
 	}
 
 	/**

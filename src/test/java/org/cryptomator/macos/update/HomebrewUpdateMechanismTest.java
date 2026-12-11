@@ -20,6 +20,8 @@ import java.util.List;
 
 public class HomebrewUpdateMechanismTest {
 
+	private static final Path APP_BUNDLE = Path.of("/Applications/Cryptomator.app");
+
 	@Nested
 	@DisplayName("AppBundle.locate(...)")
 	public class LocateAppBundle {
@@ -33,15 +35,16 @@ public class HomebrewUpdateMechanismTest {
 		public void testWithinBundle(String executablePath, Path expected) {
 			var result = AppBundle.locate(executablePath);
 
-			Assertions.assertEquals(expected, result.orElseThrow());
+			Assertions.assertEquals(expected, result);
 		}
 
 		@ParameterizedTest
-		@ValueSource(strings = {"", "/usr/bin/java", "/Applications/Cryptomator.app"})
+		@DisplayName("falls back to /Applications/Cryptomator.app outside of an app bundle")
+		@ValueSource(strings = {"", "/usr/bin/java", "/Users/me/Apps/Cryptomator.app"})
 		public void testOutsideBundle(String executablePath) {
 			var result = AppBundle.locate(executablePath);
 
-			Assertions.assertTrue(result.isEmpty());
+			Assertions.assertEquals(APP_BUNDLE, result);
 		}
 
 	}
@@ -115,17 +118,6 @@ public class HomebrewUpdateMechanismTest {
 			Assertions.assertFalse(inTest.isSupported());
 		}
 
-		@Test
-		@DisplayName("unsupported, if not running from an app bundle")
-		public void testNotRunningFromAppBundle() throws IOException {
-			installBrew();
-			installCask(appBundle);
-
-			var inTest = new HomebrewUpdateMechanism(List.of(prefix), null);
-
-			Assertions.assertFalse(inTest.isSupported());
-		}
-
 	}
 
 	@Nested
@@ -134,7 +126,7 @@ public class HomebrewUpdateMechanismTest {
 
 		// a mechanism, whose `brew outdated` invocation yields the given result
 		private HomebrewUpdateMechanism mechanismWithBrewResult(int exitCode, String stdout) {
-			return new HomebrewUpdateMechanism(List.of(), null) {
+			return new HomebrewUpdateMechanism(List.of(), APP_BUNDLE) {
 				@Override
 				BrewResult runBrew(Duration timeout, List<String> args) {
 					Assertions.assertEquals(List.of("outdated", "--cask", "--greedy", "--json=v2", "cryptomator"), args);
@@ -227,7 +219,7 @@ public class HomebrewUpdateMechanismTest {
 		@Test
 		@DisplayName("fails, if brew can not be run")
 		public void testBrewUnavailable() {
-			var inTest = new HomebrewUpdateMechanism(List.of(), null); // no brew available
+			var inTest = new HomebrewUpdateMechanism(List.of(), APP_BUNDLE); // no brew available
 
 			Assertions.assertThrows(UpdateFailedException.class, () -> inTest.checkForUpdate("1.19.6", null));
 		}

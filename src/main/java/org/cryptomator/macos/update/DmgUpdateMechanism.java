@@ -97,11 +97,7 @@ public class DmgUpdateMechanism extends DownloadUpdateMechanism {
 	}
 
 	public UpdateStep restart(Path workDir) throws IllegalStateException, IOException {
-		String selfPath = ProcessHandle.current().info().command().orElse("");
-		var installPath = AppBundle.locate(selfPath).orElse(null);
-		if (installPath == null) {
-			throw new UpdateFailedException("Cannot determine destination path for Cryptomator.app, current path: " + selfPath);
-		}
+		var installPath = AppBundle.current();
 		LOG.info("Restarting to apply Update in {} now...", workDir);
 		String installCommands = """
 				if [ -d "${CRYPTOMATOR_INSTALL_PATH}" ]; then

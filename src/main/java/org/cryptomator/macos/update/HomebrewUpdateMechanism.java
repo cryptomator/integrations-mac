@@ -49,11 +49,11 @@ public class HomebrewUpdateMechanism implements UpdateMechanism<HomebrewUpdateIn
 			"HOMEBREW_NO_ENV_HINTS", "1", //
 			"HOMEBREW_NO_COLOR", "1");
 
-	private final Path appBundle; // null, if not running from within an app bundle
+	private final Path appBundle;
 	private final Path brew; // null, if the app bundle is not managed by Homebrew
 
 	public HomebrewUpdateMechanism() {
-		this(HOMEBREW_PREFIXES, AppBundle.current().orElse(null));
+		this(HOMEBREW_PREFIXES, AppBundle.current());
 	}
 
 	// visible for testing
@@ -64,9 +64,6 @@ public class HomebrewUpdateMechanism implements UpdateMechanism<HomebrewUpdateIn
 
 	// finds the brew executable of the Homebrew installation, whose cask installed the given app bundle
 	private static Optional<Path> findBrew(List<Path> homebrewPrefixes, Path appBundle) {
-		if (appBundle == null) {
-			return Optional.empty();
-		}
 		return homebrewPrefixes.stream() //
 				.filter(prefix -> isInstalledByCask(prefix, appBundle)) //
 				.map(prefix -> prefix.resolve("bin/brew")) //
