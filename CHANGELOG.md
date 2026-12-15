@@ -9,8 +9,8 @@ Changes to prior versions can be found on the [Github release page](https://gith
 
 ## [Unreleased](https://github.com/cryptomator/integrations-mac/compare/1.8.0...HEAD)
 
-No changes yet.
-
+### Changed
+* Require macOS 12
 
 ## [1.8.0](https://github.com/cryptomator/integrations-mac/releases/tag/1.8.0) - 2026-12-15
 
