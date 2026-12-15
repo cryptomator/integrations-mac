@@ -10,9 +10,10 @@ Changes to prior versions can be found on the [Github release page](https://gith
 ## [Unreleased](https://github.com/cryptomator/integrations-mac/compare/1.7.1...HEAD)
 
 ### Added
-+ Homebrew Update Mechanism for installations via the `cryptomator` cask
++ Homebrew Update Mechanism for installations via the `cryptomator` cask ([#140](https://github.com/cryptomator/integrations-mac/pull/140))
 
 ### Changed
+* New dependency `com.fasterxml.jackson.core:jackson-databind` 2.21.8 ([#140](https://github.com/cryptomator/integrations-mac/pull/140))
 * Updated dependencies
   - `org.cryptomator:integrations-api` from 1.10.1 to 1.11.0
 
