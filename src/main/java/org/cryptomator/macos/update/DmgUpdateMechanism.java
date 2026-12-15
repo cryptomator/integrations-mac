@@ -13,11 +13,9 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @OperatingSystem(OperatingSystem.Value.MAC)
@@ -99,32 +97,16 @@ public class DmgUpdateMechanism extends DownloadUpdateMechanism {
 	}
 
 	public UpdateStep restart(Path workDir) throws IllegalStateException, IOException {
-		String selfPath = ProcessHandle.current().info().command().orElse("");
-		String installPath;
-		if (selfPath.startsWith("/Applications/Cryptomator.app")) {
-			installPath = "/Applications/Cryptomator.app";
-		} else if (selfPath.contains("/Cryptomator.app/")) {
-			installPath = selfPath.substring(0, selfPath.indexOf("/Cryptomator.app/")) + "/Cryptomator.app";
-		} else {
-			throw new UpdateFailedException("Cannot determine destination path for Cryptomator.app, current path: " + selfPath);
-		}
+		var installPath = AppBundle.current();
 		LOG.info("Restarting to apply Update in {} now...", workDir);
-		String script = """
-				while kill -0 ${CRYPTOMATOR_PID} 2> /dev/null; do sleep 0.2; done;
+		String installCommands = """
 				if [ -d "${CRYPTOMATOR_INSTALL_PATH}" ]; then
 				  echo "Removing old installation at ${CRYPTOMATOR_INSTALL_PATH}";
 				  rm -rf "${CRYPTOMATOR_INSTALL_PATH}"
 				fi
 				mv 'Cryptomator.app' "${CRYPTOMATOR_INSTALL_PATH}";
-				open "${CRYPTOMATOR_INSTALL_PATH}";
 				""";
-		Files.writeString(workDir.resolve("install.sh"), script, StandardCharsets.US_ASCII, StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW);
-		var command = List.of("/bin/zsh", "-c", "/usr/bin/nohup zsh install.sh >install.log 2>&1 &");
-		var processBuilder = new ProcessBuilder(command);
-		processBuilder.directory(workDir.toFile());
-		processBuilder.environment().put("CRYPTOMATOR_PID", String.valueOf(ProcessHandle.current().pid()));
-		processBuilder.environment().put("CRYPTOMATOR_INSTALL_PATH", installPath);
-		processBuilder.start();
+		AppBundle.replaceAfterExit(workDir, installPath, installCommands, Map.of());
 
 		return UpdateStep.EXIT;
 	}

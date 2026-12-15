@@ -7,6 +7,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 The changelog starts with version 1.4.1.
 Changes to prior versions can be found on the [Github release page](https://github.com/cryptomator/integrations-mac/releases).
 
+## [1.8.0](https://github.com/cryptomator/integrations-mac/releases/tag/1.8.0) - 2026-12-15
+
+### Added
++ Homebrew Update Mechanism for installations via the `cryptomator` cask ([#140](https://github.com/cryptomator/integrations-mac/pull/140))
+
+### Changed
+* New dependency `com.fasterxml.jackson.core:jackson-databind` 2.21.8 ([#140](https://github.com/cryptomator/integrations-mac/pull/140))
+* Updated dependencies
+  - `org.cryptomator:integrations-api` from 1.10.1 to 1.11.0
+
+
 ## [1.7.1](https://github.com/cryptomator/integrations-mac/releases/tag/1.7.1) - 2026-11-15
 ### Fixed
 * Tray icon keeps its aspect ratio and matches the size of other menu bar items ([#136](https://github.com/cryptomator/integrations-mac/pull/136))
