@@ -45,6 +45,23 @@ static NSDictionary* itemQuery(NSString *service, NSString *account, BOOL dataPr
 	};
 }
 
+// Query for an item in the user's default keychain, which is where SecItemAdd stores new items. Without a search list, a query spans all file-based keychains in the user's search list
+// and fails with a cancelled unlock prompt, if a matching item resides in a locked one. Returns nil and sets the status, if there is no default keychain.
+static NSMutableDictionary* defaultKeychainQuery(NSString *service, NSString *account, OSStatus *status) {
+	SecKeychainRef keychain = NULL;
+	// deprecated along with all of SecKeychain, but there is no other way to address a specific file-based keychain:
+	#pragma clang diagnostic push
+	#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	*status = SecKeychainCopyDefault(&keychain);
+	#pragma clang diagnostic pop
+	if (*status != errSecSuccess || keychain == NULL) {
+		return nil;
+	}
+	NSMutableDictionary *query = [itemQuery(service, account, NO) mutableCopy];
+	query[(__bridge id)kSecMatchSearchList] = @[(__bridge_transfer id)keychain];
+	return query;
+}
+
 // without an entitlement granting a keychain access group, the data protection keychain is unavailable, so depending on the operation, it reports either status:
 static BOOL isAbsentFromDataProtectionKeychain(OSStatus status) {
 	return status == errSecItemNotFound || status == errSecMissingEntitlement;
@@ -81,10 +98,12 @@ JNIEXPORT jint JNICALL Java_org_cryptomator_macos_keychain_MacKeychain_00024Nati
 			status = SecItemUpdate((__bridge CFDictionaryRef)protectedQuery, (__bridge CFDictionaryRef)valueAttributes);
 			protectedItemStored = status == errSecSuccess;
 			if (isAbsentFromDataProtectionKeychain(status)) {
-				NSDictionary *query = itemQuery(serviceString, keyString, NO);
-				status = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)valueAttributes);
+				NSDictionary *query = defaultKeychainQuery(serviceString, keyString, &status);
+				if (query) {
+					status = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)valueAttributes);
+				}
 				if (status == errSecItemNotFound) {
-					NSMutableDictionary *attributes = [query mutableCopy];
+					NSMutableDictionary *attributes = [itemQuery(serviceString, keyString, NO) mutableCopy];
 					attributes[(__bridge id)kSecValueData] = passwordData;
 					status = SecItemAdd((__bridge CFDictionaryRef)attributes, NULL);
 				}
@@ -92,7 +111,11 @@ JNIEXPORT jint JNICALL Java_org_cryptomator_macos_keychain_MacKeychain_00024Nati
 		}
 		if (protectedItemStored) {
 			// delete the unprotected item only once the protected one is stored, so that a failed store never loses the password:
-			OSStatus deleteStatus = SecItemDelete((__bridge CFDictionaryRef)itemQuery(serviceString, keyString, NO));
+			OSStatus deleteStatus = errSecSuccess;
+			NSDictionary *query = defaultKeychainQuery(serviceString, keyString, &deleteStatus);
+			if (query) {
+				deleteStatus = SecItemDelete((__bridge CFDictionaryRef)query);
+			}
 			if (deleteStatus != errSecItemNotFound) {
 				status = deleteStatus;
 			}
@@ -129,8 +152,12 @@ JNIEXPORT jobject JNICALL Java_org_cryptomator_macos_keychain_MacKeychain_00024N
 		if (status == errSecSuccess) {
 			dataProtectionKeychain = JNI_TRUE;
 		} else if (isAbsentFromDataProtectionKeychain(status)) {
-			query[(__bridge id)kSecUseDataProtectionKeychain] = @NO;
-			status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
+			NSMutableDictionary *unprotectedQuery = defaultKeychainQuery(serviceString, keyString, &status);
+			if (unprotectedQuery) {
+				unprotectedQuery[(__bridge id)kSecReturnData] = @YES;
+				unprotectedQuery[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+				status = SecItemCopyMatching((__bridge CFDictionaryRef)unprotectedQuery, &result);
+			}
 		}
 		if (status == errSecSuccess && result != NULL) {
 			passwordData = (__bridge_transfer NSData *)result;
@@ -170,15 +197,18 @@ JNIEXPORT jint JNICALL Java_org_cryptomator_macos_keychain_MacKeychain_00024Nati
 	OSStatus status = errSecParam;
 
 	if (serviceString && keyString) { // guard both NSStrings not to be NIL
-		// spans both keychains on purpose, removing protected and unprotected items alike:
-		LAContext *context = getSharedLAContext();
-		NSDictionary *query = @{
-			(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
-			(__bridge id)kSecAttrService: serviceString,
-			(__bridge id)kSecAttrAccount: keyString,
-			(__bridge id)kSecUseAuthenticationContext: context
-		};
-		status = SecItemDelete((__bridge CFDictionaryRef)query);
+		// removes protected and unprotected items alike:
+		NSMutableDictionary *protectedQuery = [itemQuery(serviceString, keyString, YES) mutableCopy];
+		protectedQuery[(__bridge id)kSecUseAuthenticationContext] = getSharedLAContext();
+		OSStatus protectedStatus = SecItemDelete((__bridge CFDictionaryRef)protectedQuery);
+		NSDictionary *query = defaultKeychainQuery(serviceString, keyString, &status);
+		if (query) {
+			status = SecItemDelete((__bridge CFDictionaryRef)query);
+		}
+		// a failure to delete the protected item takes precedence, and so does its deletion over a missing unprotected item:
+		if (!isAbsentFromDataProtectionKeychain(protectedStatus) && (protectedStatus != errSecSuccess || status == errSecItemNotFound)) {
+			status = protectedStatus;
+		}
 		if (status != errSecSuccess) {
 			NSLog(@"Error deleting item from keychain. Status code: %d", (int)status);
 		}
