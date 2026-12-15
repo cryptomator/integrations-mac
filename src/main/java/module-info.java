@@ -13,10 +13,15 @@ import org.cryptomator.macos.tray.MacTrayIntegrationProvider;
 import org.cryptomator.macos.tray.MacTrayMenuController;
 import org.cryptomator.macos.uiappearance.MacUiAppearanceProvider;
 import org.cryptomator.macos.update.DmgUpdateMechanism;
+import org.cryptomator.macos.update.HomebrewUpdateMechanism;
 
 module org.cryptomator.integrations.mac {
 	requires org.cryptomator.integrations.api;
 	requires org.slf4j;
+	requires com.fasterxml.jackson.databind;
+	requires java.net.http;
+
+	opens org.cryptomator.macos.update to org.cryptomator.integrations.api, com.fasterxml.jackson.databind;
 
 	provides AutoStartProvider with MacAutoStartProvider;
 	provides KeychainAccessProvider with MacSystemKeychainAccess, TouchIdKeychainAccess;
@@ -24,5 +29,5 @@ module org.cryptomator.integrations.mac {
 	provides TrayIntegrationProvider with MacTrayIntegrationProvider;
 	provides TrayMenuController with MacTrayMenuController;
 	provides UiAppearanceProvider with MacUiAppearanceProvider;
-	provides UpdateMechanism with DmgUpdateMechanism;
+	provides UpdateMechanism with DmgUpdateMechanism, HomebrewUpdateMechanism;
 }

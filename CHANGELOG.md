@@ -9,7 +9,12 @@ Changes to prior versions can be found on the [Github release page](https://gith
 
 ## [Unreleased](https://github.com/cryptomator/integrations-mac/compare/1.7.1...HEAD)
 
-No changes yet.
+### Added
++ Homebrew Update Mechanism for installations via the `cryptomator` cask
+
+### Changed
+* Updated dependencies
+  - `org.cryptomator:integrations-api` from 1.10.1 to 1.11.0
 
 
 ## [1.7.1](https://github.com/cryptomator/integrations-mac/releases/tag/1.7.1) - 2026-11-15
