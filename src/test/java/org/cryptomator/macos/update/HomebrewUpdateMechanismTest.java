@@ -31,7 +31,7 @@ public class HomebrewUpdateMechanismTest {
 		@ParameterizedTest
 		@CsvSource({ //
 				"/Applications/Cryptomator.app/Contents/MacOS/Cryptomator, /Applications/Cryptomator.app", //
-				"/Users/me/Apps/Cryptomator.app/Contents/MacOS/Cryptomator, /Users/me/Apps/Cryptomator.app", //
+				"/Users/me/Apps/Cryptomator-beta.app/Contents/MacOS/Cryptomator, /Users/me/Apps/Cryptomator-beta.app", // renamed bundles get updated in place
 				"/Cryptomator.app/Contents/MacOS/Cryptomator, /Cryptomator.app", //
 		})
 		public void testWithinBundle(String executablePath, Path expected) {
@@ -41,8 +41,8 @@ public class HomebrewUpdateMechanismTest {
 		}
 
 		@ParameterizedTest
-		@DisplayName("falls back to /Applications/Cryptomator.app outside of an app bundle")
-		@ValueSource(strings = {"", "/usr/bin/java", "/Users/me/Apps/Cryptomator.app"})
+		@DisplayName("falls back to /Applications/Cryptomator.app, if not started by an app bundle's launcher")
+		@ValueSource(strings = {"", "/usr/bin/java", "/Users/me/Apps/Cryptomator.app", "/Applications/IntelliJ IDEA.app/Contents/jbr/Contents/Home/bin/java"})
 		public void testOutsideBundle(String executablePath) {
 			var result = AppBundle.locate(executablePath);
 

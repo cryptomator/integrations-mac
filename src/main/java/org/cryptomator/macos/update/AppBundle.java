@@ -13,8 +13,9 @@ import java.util.Map;
  */
 final class AppBundle {
 
-	private static final String BUNDLE_NAME = "Cryptomator.app";
-	private static final Path DEFAULT_LOCATION = Path.of("/Applications", BUNDLE_NAME);
+	private static final String BUNDLE_EXTENSION = ".app";
+	private static final String LAUNCHER_DIR = BUNDLE_EXTENSION + "/Contents/MacOS/"; // the launcher of a bundle resides in <bundle>.app/Contents/MacOS/
+	private static final Path DEFAULT_LOCATION = Path.of("/Applications/Cryptomator.app");
 
 	private AppBundle() {
 	}
@@ -32,15 +33,14 @@ final class AppBundle {
 	 * Determines the app bundle to update for the given executable.
 	 *
 	 * @param executablePath The path of an executable, e.g. {@code /Applications/Cryptomator.app/Contents/MacOS/Cryptomator}
-	 * @return The path of the app bundle containing the executable, or the default install location {@code /Applications/Cryptomator.app}, if the executable is not located within an app bundle.
+	 * @return The path of the app bundle whose launcher the executable is, regardless of the bundle's name. The default install location {@code /Applications/Cryptomator.app}, if the executable is not the launcher of an app bundle.
 	 */
 	static Path locate(String executablePath) {
-		String bundleDir = "/" + BUNDLE_NAME;
-		int idx = executablePath.indexOf(bundleDir + "/");
-		if (idx == -1) {
+		int idx = executablePath.indexOf(LAUNCHER_DIR);
+		if (idx <= 0) {
 			return DEFAULT_LOCATION; // e.g. when started from an IDE
 		} else {
-			return Path.of(executablePath.substring(0, idx + bundleDir.length()));
+			return Path.of(executablePath.substring(0, idx + BUNDLE_EXTENSION.length()));
 		}
 	}
 
